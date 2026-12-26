@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AirDownload BD backend v2 — yt-dlp + ffmpeg + PO-token provider.
+"""Air Download backend v3 — yt-dlp + ffmpeg + PO-token provider.
 
 YouTube fix (Dec 2026): Render-er datacenter IP theke YouTube
 "Sign in to confirm you're not a bot" dito. Ekhon container-er vitore
@@ -10,7 +10,7 @@ Tao fail korle onno player client diye abar try kore.
 Env: PORT (default 8080), POT_BASE_URL (default http://127.0.0.1:4416)
 Only download media you own or have permission to download.
 """
-import ipaddress, json, os, re, socket, tempfile, threading, urllib.request
+import base64, ipaddress, json, os, re, socket, tempfile, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 import yt_dlp
@@ -23,7 +23,42 @@ SLOTS = threading.BoundedSemaphore(2)
 
 # YouTube client fallback chain: prothome default (PO token shoho),
 # fail korle onno client. None = yt-dlp default clients.
-YT_CLIENT_CHAIN = [None, ["web", "mweb"], ["android_vr"], ["ios"], ["visionos"]]
+YT_CLIENT_CHAIN = [None, ["tv_downgraded"], ["web", "mweb"], ["android_vr"], ["ios"], ["visionos"]]
+# Cloudflare WARP socks proxy (container-er vitore wireproxy). Render/Railway
+# datacenter IP YouTube bot-block kore; WARP egress diye try hobe fallback-e.
+WARP_PROXY = os.environ.get("WARP_PROXY", "socks5://127.0.0.1:1080")
+_warp_cache = {"t": 0, "ok": False}
+
+def warp_ok():
+    now = time.time()
+    if now - _warp_cache["t"] < 60:
+        return _warp_cache["ok"]
+    ok = False
+    try:
+        import socks  # PySocks
+        sk = socks.socksocket(); sk.set_proxy(socks.SOCKS5, "127.0.0.1", 1080)
+        sk.settimeout(4); sk.connect(("www.youtube.com", 443)); sk.close(); ok = True
+    except Exception:
+        ok = False
+    _warp_cache.update(t=now, ok=ok)
+    return ok
+
+_cookiefile = None
+def cookiefile():
+    """Optional: YT_COOKIES_B64 env-e throwaway account-er cookies.txt (base64).
+    Main account kokhono na — account risk ache. Na dile kichu hobe na."""
+    global _cookiefile
+    if _cookiefile is not None:
+        return _cookiefile or None
+    raw = os.environ.get("YT_COOKIES_B64", "")
+    if not raw:
+        _cookiefile = ""; return None
+    try:
+        fd, path = tempfile.mkstemp(suffix=".txt"); os.write(fd, base64.b64decode(raw)); os.close(fd)
+        _cookiefile = path
+    except Exception:
+        _cookiefile = ""
+    return _cookiefile or None
 
 
 def url_ok(u):
@@ -48,7 +83,7 @@ def is_youtube(url):
     return host.endswith(("youtube.com", "youtu.be", "youtube-nocookie.com"))
 
 
-def base_opts(clients=None):
+def base_opts(clients=None, proxy=None):
     opts = {"quiet": True, "no_warnings": True, "noplaylist": True,
             "socket_timeout": 25, "retries": 2,
             # Node container-e ache; YouTube JS challenge solve kore.
@@ -58,6 +93,13 @@ def base_opts(clients=None):
             }}
     if clients:
         opts["extractor_args"]["youtube"] = {"player_client": clients}
+    if proxy:
+        opts["proxy"] = proxy
+    cf = cookiefile()
+    if cf:
+        opts["cookiefile"] = cf
+    if os.environ.get("YTDLP_NO_CHECK_CERT"):
+        opts["nocheckcertificate"] = True
     return opts
 
 
@@ -67,14 +109,18 @@ def has_video_formats(info):
 
 
 def extract(url):
-    """Info nao; YouTube hole client chain diye fallback."""
-    chain = YT_CLIENT_CHAIN if is_youtube(url) else [None]
+    """Info nao; YouTube hole client chain, tarpor WARP proxy diye fallback."""
+    yt = is_youtube(url)
+    chain = YT_CLIENT_CHAIN if yt else [None]
+    attempts = [(c, None) for c in chain]
+    if yt and warp_ok():
+        attempts += [(c, WARP_PROXY) for c in chain]
     last_err = None
-    for clients in chain:
+    for clients, proxy in attempts:
         try:
-            with yt_dlp.YoutubeDL(base_opts(clients)) as ydl:
+            with yt_dlp.YoutubeDL(base_opts(clients, proxy)) as ydl:
                 info = ydl.extract_info(url, download=False)
-            if has_video_formats(info) or not is_youtube(url):
+            if has_video_formats(info) or not yt:
                 return info
             last_err = Exception("Requested format is not available")
         except Exception as e:  # bot-block / format nai -> next client
@@ -90,8 +136,10 @@ def qualities(info):
         h = f.get("height")
         if not h or f.get("vcodec") in (None, "none"):
             continue
-        if "m3u8" in (f.get("protocol") or ""):
-            continue  # HLS size onek boro dekhay, DASH-i valo
+        if "m3u8" in (f.get("protocol") or "") and any(
+                g.get("height") == h and "m3u8" not in (g.get("protocol") or "")
+                for g in info.get("formats") or []):
+            continue  # DASH thakle HLS bad; sudhu HLS hole (X) rekhe dao
         size = f.get("filesize") or f.get("filesize_approx") or 0
         if h not in best or size > (best[h].get("size") or 0):
             best[h] = {"height": h, "size": size or None}
@@ -112,12 +160,16 @@ def format_selector(q):
 
 def download(url, q, td):
     """Download koro; YouTube hole client chain fallback. File path return."""
-    chain = YT_CLIENT_CHAIN if is_youtube(url) else [None]
+    yt = is_youtube(url)
+    chain = YT_CLIENT_CHAIN if yt else [None]
+    attempts = [(c, None) for c in chain]
+    if yt and warp_ok():
+        attempts += [(c, WARP_PROXY) for c in chain]
     last_err = None
-    for i, clients in enumerate(chain):
+    for i, (clients, proxy) in enumerate(attempts):
         sub = os.path.join(td, str(i))
         os.makedirs(sub, exist_ok=True)
-        opts = base_opts(clients)
+        opts = base_opts(clients, proxy)
         opts.update({"socket_timeout": 30, "retries": 3,
                      "format": format_selector(q),
                      "outtmpl": os.path.join(sub, "%(title).80s.%(ext)s"),
@@ -162,7 +214,7 @@ def friendly_error(e):
     if "confirm your age" in low or "age-restricted" in low or "age restricted" in low:
         return "Ei video age-restricted — login chara download hobe na."
     if "ssl" in low or "timed out" in low or "connection" in low:
-        return "Server theke YouTube-e connect holo na — ektu pore abar try koro."
+        return "Server theke connect holo na — ektu pore abar try koro."
     if "unavailable" in low or "removed" in low or "not available" in low:
         return "Video ta pawa jacche na (delete/private hote pare)."
     if "copyright" in low:
@@ -209,7 +261,7 @@ class H(BaseHTTPRequestHandler):
         url = (qs.get("url") or [""])[0]
         if p.path in ("/", "/api/health"):
             return self.send_json(200, {
-                "ok": True, "service": "AirDownload BD",
+                "ok": True, "service": "Air Download", "warp": warp_ok(), "cookies": bool(cookiefile()),
                 "yt_dlp": yt_dlp.version.__version__, "pot_server": pot_ok()})
         if p.path not in ("/api/info", "/api/download"):
             return self.send_json(404, {"error": "Not found"})
@@ -263,5 +315,5 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"AirDownload BD backend v2 on :{PORT} (yt-dlp {yt_dlp.version.__version__})")
+    print(f"Air Download backend v3 on :{PORT} (yt-dlp {yt_dlp.version.__version__})")
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()

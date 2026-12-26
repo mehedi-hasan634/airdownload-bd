@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AirDownload BD — Video & Audio Downloader</title>
+<title>Air Download — Video & Audio Downloader</title>
 <meta name="description" content="TikTok, YouTube, Facebook, Instagram video and audio download — 360p to 4K quality when available.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%230b1e3a'/%3E%3Ccircle cx='50' cy='50' r='34' fill='none' stroke='%2322d3ee' stroke-width='7'/%3E%3Cpath d='M50 30v28M38 47l12 12 12-12M34 70h32' stroke='white' stroke-width='7' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
@@ -43,14 +43,12 @@ button{cursor:pointer;border:0;border-radius:14px;font-size:16px;font-weight:700
 .how div{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:16px;line-height:1.55;color:#dbeafe}
 .how b{color:#fff}
 .foot{text-align:center;color:#8fb3d9;font-size:13px;margin-top:26px;line-height:1.6}
-.gear{position:fixed;top:14px;right:14px;background:rgba(255,255,255,.12);color:#fff;border-radius:999px;padding:10px 14px;font-size:14px}
 @media(max-width:560px){h1{font-size:27px}.row{flex-wrap:wrap}.btn-paste{flex:1}}
 </style>
 </head>
 <body>
-<button class="gear" id="gear" title="Server setting">⚙ Server</button>
 <div class="wrap">
-  <div class="logo"><div class="mark">⬇</div><h1>Air<span>Download</span> BD</h1></div>
+  <div class="logo"><div class="mark">⬇</div><h1>Air <span>Download</span></h1></div>
   <p class="sub">Video link paste koro, quality choose koro, download koro — shohoje.</p>
   <div class="chips"><span class="chip">🎵 TikTok</span><span class="chip">▶ YouTube</span><span class="chip">f Facebook</span><span class="chip">◎ Instagram</span><span class="chip">𝕏 X / Twitter</span><span class="chip">🎬 Aro onek site</span></div>
 
@@ -80,13 +78,10 @@ button{cursor:pointer;border:0;border-radius:14px;font-size:16px;font-weight:700
 </div>
 <script>
 const $=id=>document.getElementById(id);
-const DEFAULT_BACKEND='https://airdownload-bd.onrender.com';
-let backend=(localStorage.getItem('airdl_backend')||'').trim().replace(/\/$/,'');
-if(!/^https?:\/\/[^\s{}"']+$/.test(backend)){backend=DEFAULT_BACKEND;localStorage.setItem('airdl_backend',backend);}
+const backend='https://airdownload-bd.onrender.com';
 const PLATFORMS=[[/tiktok\.com/,'🎵 TikTok'],[/youtube\.com|youtu\.be/,'▶ YouTube'],[/facebook\.com|fb\.watch/,'f Facebook'],[/instagram\.com/,'◎ Instagram'],[/twitter\.com|x\.com/,'𝕏 X / Twitter'],[/vimeo\.com/,'Vimeo'],[/dailymotion\.com/,'Dailymotion']];
 $('url').addEventListener('input',()=>{const v=$('url').value;const p=PLATFORMS.find(([r])=>r.test(v));$('platform').textContent=p?p[1]+' link bujhchi ✓':'';});
 $('paste').onclick=async()=>{try{$('url').value=await navigator.clipboard.readText();$('url').dispatchEvent(new Event('input'));}catch(e){$('url').focus();show('Paste holo na — box-e chap diye dhore Paste koro.','err');}};
-$('gear').onclick=()=>{const v=prompt('Download server address (backend URL):',backend||'https://');if(v!==null){backend=v.trim().replace(/\/$/,'');localStorage.setItem('airdl_backend',backend);show(backend?'Server save hoise ✓':'Server khali rakha hoise.','info');}};
 function show(t,k){const m=$('msg');m.textContent=t;m.className='msg '+k;}
 function fmtDur(s){if(!s)return'';s=Math.round(s);const m=Math.floor(s/60),h=Math.floor(m/60);return h?h+'h '+(m%60)+'m':m+'m '+(s%60)+'s';}
 function fmtSize(b){if(!b)return'';return b>1e9?(b/1e9).toFixed(2)+' GB':(b/1e6).toFixed(1)+' MB';}
