@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Air Download backend v5 — yt-dlp + ffmpeg + PO-token provider.
+"""Air Download backend v6 — yt-dlp + ffmpeg + PO-token provider.
 
 YouTube fix (Dec 2026): Render-er datacenter IP theke YouTube
 "Sign in to confirm you're not a bot" dito. Ekhon container-er vitore
@@ -26,7 +26,7 @@ SLOTS = threading.BoundedSemaphore(2)
 YT_CLIENT_CHAIN = [None, ["tv_downgraded"], ["web", "mweb"], ["android_vr"], ["ios"], ["visionos"]]
 # Cloudflare WARP socks proxy (container-er vitore wireproxy). Render/Railway
 # datacenter IP YouTube bot-block kore; WARP egress diye try hobe fallback-e.
-WARP_PORTS = [1080, 1081, 1082]
+WARP_PORTS = [1080, 1081, 1082, 1083, 1084]
 _warp_cache = {"t": 0, "ports": []}
 _warp_lock = threading.Lock()
 
@@ -60,6 +60,21 @@ def warp_ports(force=False):
 
 def warp_ok():
     return bool(warp_ports())
+
+_lane_cooldown = {}
+def lane_blocked(port):
+    """Bot-block hole lane quarantine + identity rotate signal.
+    start.sh file dekhlei wireproxy bondho kore account delete kore
+    notun identity register kore — notun egress IP pawar chance."""
+    _lane_cooldown[port] = time.time() + 600
+    try:
+        open(f"/tmp/warp{port}.rotate", "w").write(str(time.time()))
+    except Exception:
+        pass
+    warp_invalidate()
+
+def lane_ready(port):
+    return _lane_cooldown.get(port, 0) < time.time()
 
 def warp_invalidate():
     """Lane crash/block bujhlei cache fele dao, porer request-e re-probe."""
@@ -122,9 +137,13 @@ def base_opts(clients=None, proxy=None):
             "js_runtimes": {"node": {}},
             "extractor_args": {
                 "youtubepot-bgutilhttp": {"base_url": [POT_BASE_URL]},
+                # v6: fetch_pot=always — auto-te player request token chara
+                # jeto, YouTube bot-check korto. Ekhon prottek player/GVS
+                # request-e PO token jabe.
+                "youtube": {"fetch_pot": ["always"]},
             }}
     if clients:
-        opts["extractor_args"]["youtube"] = {"player_client": clients}
+        opts["extractor_args"]["youtube"]["player_client"] = clients
     if proxy:
         opts["proxy"] = proxy
     cf = cookiefile()
@@ -140,6 +159,41 @@ def has_video_formats(info):
                for f in info.get("formats") or [])
 
 
+def normalize_url(url):
+    """Facebook share link (/share/v|/share/r|/share/p/CODE, fb.watch)
+    yt-dlp Unsupported URL dey. Redirect follow kore asol reel/watch
+    URL ber kore dao. TikTok/Instagram short link-o resolve hoy."""
+    host = (urlparse(url).hostname or "").lower()
+    path = urlparse(url).path or ""
+    need = (host.endswith("facebook.com") and "/share/" in path) or host in ("fb.watch", "fb.com") or host.endswith("vm.tiktok.com") or host.endswith("vt.tiktok.com")
+    if not need:
+        return url
+    try:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            final = r.geturl()
+            html = r.read(600000).decode("utf-8", "ignore")
+        for cand in [final] + re.findall(r'property="og:url" content="([^"]+)"', html) + re.findall(r'rel="canonical" href="([^"]+)"', html):
+            cand = cand.replace("\\/", "/").replace("&amp;", "&")
+            m = re.search(r"/reel/(\d+)", cand)
+            if m: return f"https://www.facebook.com/reel/{m.group(1)}/"
+            m = re.search(r"[?&]v=(\d+)", cand)
+            if m: return f"https://www.facebook.com/watch/?v={m.group(1)}"
+            m = re.search(r"/videos/(\d+)", cand)
+            if m: return f"https://www.facebook.com/watch/?v={m.group(1)}"
+        for pat in (r'"video_id"\s*:\s*"?(\d{8,})', r'/reel/(\d{8,})', r'watch/\?v=(\d{8,})'):
+            m = re.search(pat, html.replace("\\/", "/"))
+            if m: return f"https://www.facebook.com/reel/{m.group(1)}/"
+        if "facebook" not in (urlparse(final).hostname or ""):
+            return final
+        if "/share/" not in (urlparse(final).path or ""):
+            return final
+    except Exception:
+        pass
+    return url
+
 _info_cache = {}
 _cache_lock = threading.Lock()
 
@@ -151,10 +205,12 @@ def _extract_one(url, clients, proxy):
     return info
 
 def extract(url):
-    """YouTube: WARP-first parallel race. Age direct 6 client, tarpor WARP 6
-    client sequential chilo = 1 minute + majhe majhe block. Ekhon 3 WARP IP
-    + alada client ekshathe race kore, prothom success-i result. Info cache
-    15 min, winning strategy download-e reuse hoy."""
+    """v6 YouTube: parallel race bad — 3ta ekshathe request burst hoye
+    WARP IP flag hocchilo. Ekhon sequential gentle: ekta lane, ekta
+    client, fail hole lane quarantine+identity rotate, 2s gap diye
+    porer lane. Client order mweb/web_safari (PO token), tarpor
+    android_vr/visionos/tv_downgraded. Sesh-e direct+POT."""
+    url = normalize_url(url)
     now = time.time()
     with _cache_lock:
         hit = _info_cache.get(url)
@@ -165,45 +221,34 @@ def extract(url):
         with _cache_lock:
             _info_cache[url] = (now, info, (None, None))
         return info
-    ports = wait_for_warp()
-    proxies = [f"socks5://127.0.0.1:{p}" for p in ports]
-    # Wave 1: alada WARP IP + alada client ekshathe; direct-o ekta lane.
-    # v5: direct lane bad (known bot-block, sudhu RAM khay). Max 3 lane
-    # parallel — 512MB RAM-e er beshi hole OOM crash -> container restart
-    # -> WARP account hariye abar register throttle. Shei loop-i v4-ke mereche.
-    wave1 = []
-    clients1 = [None, ["tv_downgraded"], ["android_vr"]]
-    for i, proxy in enumerate(proxies[:3]):
-        wave1.append((clients1[i % len(clients1)], proxy))
-    if not wave1:
-        wave1 = [(None, None)]
-    # Wave 2: baki client gula, 2ta kore parallel.
-    wave2 = [([c], proxies[i % len(proxies)] if proxies else None)
-             for i, c in enumerate(["ios", "visionos"])]
-    wave3 = [([c], proxies[i % len(proxies)] if proxies else None)
-             for i, c in enumerate(["mweb", "web"])]
+    ports = [p for p in wait_for_warp() if lane_ready(p)]
+    clients = [["visionos"], ["mweb"], ["web_safari"], ["android_vr"], ["tv_downgraded"]]
+    attempts = [(clients[i % len(clients)], f"socks5://127.0.0.1:{p}", p)
+                for i, p in enumerate(ports)]
+    attempts += [(["visionos"], None, None), (["mweb"], None, None),
+                 (["android_vr"], None, None)]  # direct + POT sesh chesta
     last_err = None
-    for wave in (wave1, wave2, wave3):
-        ex = concurrent.futures.ThreadPoolExecutor(max_workers=len(wave))
-        futs = {ex.submit(_extract_one, url, c, p): (c, p) for c, p in wave}
+    for i, (cl, proxy, port) in enumerate(attempts):
+        if i:
+            time.sleep(2)
         try:
-            for fut in concurrent.futures.as_completed(futs, timeout=75):
-                try:
-                    info = fut.result()
-                except Exception as e:
-                    last_err = e
-                    continue
-                with _cache_lock:
-                    _info_cache[url] = (time.time(), info, futs[fut])
-                ex.shutdown(wait=False, cancel_futures=True)
-                return info
-        except concurrent.futures.TimeoutError:
-            last_err = last_err or Exception("timed out")
-        ex.shutdown(wait=False, cancel_futures=True)
-        if last_err is not None and not retryable(last_err):
-            break
+            info = _extract_one(url, cl, proxy)
+        except Exception as e:
+            last_err = e
+            if port and is_bot_block(e):
+                lane_blocked(port)
+            if not retryable(e):
+                break
+            continue
+        with _cache_lock:
+            _info_cache[url] = (time.time(), info, (cl, proxy))
+        return info
     warp_invalidate()
     raise last_err or Exception("Video pawa gelo na")
+
+def is_bot_block(e):
+    low = str(e).lower()
+    return "sign in to confirm" in low or "not a bot" in low or "http error 429" in low
 
 def qualities(info):
     best = {}
@@ -235,15 +280,16 @@ def format_selector(q):
 
 def download(url, q, td):
     """Download: info-te jeta kaj koreche sheta age, tarpor onno WARP lane."""
+    url = normalize_url(url)
     if is_youtube(url):
         attempts = []
         with _cache_lock:
             hit = _info_cache.get(url)
         if hit:
             attempts.append(hit[2])
-        for p in wait_for_warp():
+        for p in [x for x in wait_for_warp() if lane_ready(x)]:
             attempts.append((None, f"socks5://127.0.0.1:{p}"))
-        attempts += [(["tv_downgraded"], f"socks5://127.0.0.1:{warp_ports()[0]}")] if warp_ports() else []
+        attempts += [(["mweb"], None)]
         attempts.append((None, None))
         seen, uniq = set(), []
         for a in attempts:
@@ -278,6 +324,9 @@ def download(url, q, td):
             last_err = Exception("Download holo na")
         except Exception as e:
             last_err = e
+            if proxy and is_bot_block(e):
+                m = re.search(r":(\d+)$", proxy)
+                if m: lane_blocked(int(m.group(1)))
             if not retryable(e):
                 break
     warp_invalidate()
@@ -305,8 +354,12 @@ def friendly_error(e):
         return "Ei video age-restricted — login chara download hobe na."
     if "ssl" in low or "timed out" in low or "connection" in low:
         return "Server theke connect holo na — ektu pore abar try koro."
+    if "format is not available" in low or "no video formats" in low:
+        return "YouTube ekhon ei video-r format dicche na — ektu pore abar try koro."
     if "unavailable" in low or "removed" in low or "not available" in low:
         return "Video ta pawa jacche na (delete/private hote pare)."
+    if "unsupported url" in low:
+        return "Ei link type support kore na — video khule Share > Copy link diye abar dao."
     if "copyright" in low:
         return "Copyright-er jonno ei video download block kora."
     return msg.split("\n")[0][:220] or "Download holo na"
@@ -351,7 +404,7 @@ class H(BaseHTTPRequestHandler):
         url = (qs.get("url") or [""])[0]
         if p.path in ("/", "/api/health"):
             return self.send_json(200, {
-                "ok": True, "service": "Air Download", "version": 5, "warp": warp_ok(), "warp_count": len(warp_ports()), "warp_ports": warp_ports(), "cookies": bool(cookiefile()),
+                "ok": True, "service": "Air Download", "version": 6, "warp": warp_ok(), "warp_count": len(warp_ports()), "warp_ports": warp_ports(), "cookies": bool(cookiefile()),
                 "yt_dlp": yt_dlp.version.__version__, "pot_server": pot_ok()})
         if p.path not in ("/api/info", "/api/download"):
             return self.send_json(404, {"error": "Not found"})
@@ -405,5 +458,5 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"Air Download backend v5 on :{PORT} (yt-dlp {yt_dlp.version.__version__})")
+    print(f"Air Download backend v6 on :{PORT} (yt-dlp {yt_dlp.version.__version__})")
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
