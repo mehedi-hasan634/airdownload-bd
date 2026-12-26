@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AirDownload BD — Video & Audio Downloader</title>
+<meta name="description" content="TikTok, YouTube, Facebook, Instagram video and audio download — 360p to 4K quality when available.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%230b1e3a'/%3E%3Ccircle cx='50' cy='50' r='34' fill='none' stroke='%2322d3ee' stroke-width='7'/%3E%3Cpath d='M50 30v28M38 47l12 12 12-12M34 70h32' stroke='white' stroke-width='7' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:linear-gradient(160deg,#071426,#0b1e3a 55%,#0a2a4a);color:#fff;min-height:100vh}
+.wrap{max-width:860px;margin:0 auto;padding:28px 18px 60px}
+.logo{display:flex;align-items:center;gap:14px;justify-content:center;margin:18px 0 6px}
+.logo .mark{width:58px;height:58px;border-radius:16px;background:#0b1e3a;border:2px solid #22d3ee;display:grid;place-items:center;font-size:30px}
+h1{margin:0;font-size:34px;letter-spacing:.3px}h1 span{color:#22d3ee}
+.sub{text-align:center;color:#bcd7f5;margin:8px 0 22px;font-size:16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:20px}
+.chip{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);padding:7px 14px;border-radius:999px;font-size:14px}
+.card{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:22px;padding:20px;backdrop-filter:blur(6px)}
+.row{display:flex;gap:10px}
+input[type=url]{flex:1;min-width:0;padding:16px;border-radius:14px;border:2px solid rgba(255,255,255,.2);background:#fff;color:#10233f;font-size:16px;outline:none}
+input[type=url]:focus{border-color:#22d3ee}
+button{cursor:pointer;border:0;border-radius:14px;font-size:16px;font-weight:700;padding:16px 20px}
+.btn-paste{background:rgba(255,255,255,.14);color:#fff}
+.btn-go{background:linear-gradient(135deg,#06b6d4,#2563eb);color:#fff;flex:1}
+.btn-go:disabled{opacity:.55}
+.platform{text-align:center;color:#7dd3fc;min-height:22px;margin:12px 0 0;font-weight:600}
+.result{display:none;margin-top:20px}
+.thumb{width:100%;max-height:340px;object-fit:cover;border-radius:16px;background:#0a1830}
+.title{font-size:19px;font-weight:700;margin:14px 0 4px;line-height:1.35}
+.meta{color:#bcd7f5;font-size:14px;margin-bottom:16px}
+.qgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.q{background:#fff;color:#10233f;text-align:left;padding:14px}
+.q small{display:block;color:#5b6b82;font-weight:600;margin-top:3px}
+.q.best{background:linear-gradient(135deg,#22d3ee,#2563eb);color:#fff}.q.best small{color:#e0f2fe}
+.q.audio{background:#fef3c7}
+.msg{display:none;margin-top:16px;padding:14px 16px;border-radius:14px;line-height:1.55;font-size:15px}
+.msg.err{display:block;background:rgba(239,68,68,.16);border:1px solid rgba(239,68,68,.5)}
+.msg.info{display:block;background:rgba(34,211,238,.13);border:1px solid rgba(34,211,238,.45)}
+.spin{display:none;text-align:center;padding:18px;color:#bcd7f5}
+.loader{width:42px;height:42px;border:5px solid rgba(255,255,255,.2);border-top-color:#22d3ee;border-radius:50%;margin:0 auto 10px;animation:s 0.8s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:22px}
+.how div{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:16px;line-height:1.55;color:#dbeafe}
+.how b{color:#fff}
+.foot{text-align:center;color:#8fb3d9;font-size:13px;margin-top:26px;line-height:1.6}
+.gear{position:fixed;top:14px;right:14px;background:rgba(255,255,255,.12);color:#fff;border-radius:999px;padding:10px 14px;font-size:14px}
+@media(max-width:560px){h1{font-size:27px}.row{flex-wrap:wrap}.btn-paste{flex:1}}
+</style>
+</head>
+<body>
+<button class="gear" id="gear" title="Server setting">⚙ Server</button>
+<div class="wrap">
+  <div class="logo"><div class="mark">⬇</div><h1>Air<span>Download</span> BD</h1></div>
+  <p class="sub">Video link paste koro, quality choose koro, download koro — shohoje.</p>
+  <div class="chips"><span class="chip">🎵 TikTok</span><span class="chip">▶ YouTube</span><span class="chip">f Facebook</span><span class="chip">◎ Instagram</span><span class="chip">𝕏 X / Twitter</span><span class="chip">🎬 Aro onek site</span></div>
+
+  <div class="card">
+    <div class="row">
+      <input type="url" id="url" placeholder="Video link ekhane paste koro…" autocomplete="off">
+      <button class="btn-paste" id="paste">Paste</button>
+    </div>
+    <p class="platform" id="platform"></p>
+    <div class="row" style="margin-top:6px"><button class="btn-go" id="go">⬇ Download Option Dekhao</button></div>
+    <div class="spin" id="spin"><div class="loader"></div>Video khujchi… ektu wait koro</div>
+    <div class="msg" id="msg"></div>
+    <div class="result" id="result">
+      <img class="thumb" id="thumb" alt="">
+      <div class="title" id="vtitle"></div>
+      <div class="meta" id="vmeta"></div>
+      <div class="qgrid" id="qgrid"></div>
+    </div>
+  </div>
+
+  <div class="how">
+    <div><b>1. Link copy koro</b><br>TikTok / YouTube / Facebook theke video link copy koro.</div>
+    <div><b>2. Paste koro</b><br>Uporer box-e link paste kore button chap dao.</div>
+    <div><b>3. Quality choose koro</b><br>360p theke 4K porjonto — video-te joto quality ache, totoi paba. Audio MP3-o ache.</div>
+  </div>
+  <p class="foot">Sudhu nijer video ba permission ache emon video download koro.<br>4K sudhu tokhoni asbe jokhon original video 4K hobe.</p>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+let backend=(localStorage.getItem('airdl_backend')||'').replace(/\/$/,'');
+const PLATFORMS=[[/tiktok\.com/,'🎵 TikTok'],[/youtube\.com|youtu\.be/,'▶ YouTube'],[/facebook\.com|fb\.watch/,'f Facebook'],[/instagram\.com/,'◎ Instagram'],[/twitter\.com|x\.com/,'𝕏 X / Twitter'],[/vimeo\.com/,'Vimeo'],[/dailymotion\.com/,'Dailymotion']];
+$('url').addEventListener('input',()=>{const v=$('url').value;const p=PLATFORMS.find(([r])=>r.test(v));$('platform').textContent=p?p[1]+' link bujhchi ✓':'';});
+$('paste').onclick=async()=>{try{$('url').value=await navigator.clipboard.readText();$('url').dispatchEvent(new Event('input'));}catch(e){$('url').focus();show('Paste holo na — box-e chap diye dhore Paste koro.','err');}};
+$('gear').onclick=()=>{const v=prompt('Download server address (backend URL):',backend||'https://');if(v!==null){backend=v.trim().replace(/\/$/,'');localStorage.setItem('airdl_backend',backend);show(backend?'Server save hoise ✓':'Server khali rakha hoise.','info');}};
+function show(t,k){const m=$('msg');m.textContent=t;m.className='msg '+k;}
+function fmtDur(s){if(!s)return'';s=Math.round(s);const m=Math.floor(s/60),h=Math.floor(m/60);return h?h+'h '+(m%60)+'m':m+'m '+(s%60)+'s';}
+function fmtSize(b){if(!b)return'';return b>1e9?(b/1e9).toFixed(2)+' GB':(b/1e6).toFixed(1)+' MB';}
+const QLABEL={2160:'4K Ultra HD',1440:'2K QHD',1080:'1080p Full HD',720:'720p HD',480:'480p',360:'360p',240:'240p',144:'144p'};
+$('go').onclick=async()=>{
+  const url=$('url').value.trim();
+  if(!/^https?:\/\//.test(url)){show('Age ekta thik video link paste koro.','err');return;}
+  if(!backend){show('Download server ekhono connect kora nai. Uporer ⚙ Server button-e server address bosate hobe — server chalu holei download kaj korbe.','info');return;}
+  $('msg').className='msg';$('result').style.display='none';$('spin').style.display='block';$('go').disabled=true;
+  try{
+    const r=await fetch(backend+'/api/info?url='+encodeURIComponent(url));
+    const d=await r.json();
+    if(!r.ok||d.error)throw new Error(d.error||'Video pawa gelo na');
+    $('thumb').src=d.thumbnail||'';$('thumb').style.display=d.thumbnail?'block':'none';
+    $('vtitle').textContent=d.title||'Video';
+    $('vmeta').textContent=[d.extractor,fmtDur(d.duration),d.uploader].filter(Boolean).join(' • ');
+    const g=$('qgrid');g.innerHTML='';
+    const mk=(label,sub,quality,cls)=>{const b=document.createElement('button');b.className='q '+(cls||'');b.innerHTML=label+'<small>'+sub+'</small>';b.onclick=()=>{window.location=backend+'/api/download?url='+encodeURIComponent(url)+'&quality='+quality;show('Download shuru hocche… boro file hole ektu somoy lagbe.','info');};g.appendChild(b);};
+    mk('⭐ Best Quality','Sobcheye valo quality','best','best');
+    (d.qualities||[]).forEach(q=>mk('🎬 '+(QLABEL[q.height]||q.height+'p'),'MP4'+(q.size?' • '+fmtSize(q.size):''),q.height));
+    mk('🎵 Audio MP3','Sudhu gan / awaj','audio-mp3','audio');
+    mk('🎧 Audio M4A','Sudhu gan / awaj','audio-m4a','audio');
+    $('result').style.display='block';
+  }catch(e){show('Holo na: '+e.message+' — link thik ache kina dekho, abar try koro.','err');}
+  $('spin').style.display='none';$('go').disabled=false;
+};
+$('url').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click();});
+</script>
+</body>
+</html>
