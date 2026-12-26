@@ -1,4 +1,4 @@
-# Air Download backend v3
+# Air Download backend v5
 # Stage 1: bgutil PO-token server build (YouTube bot-block bypass)
 FROM node:22-slim AS potbuild
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \

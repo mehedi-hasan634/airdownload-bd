@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Air Download backend v4 — yt-dlp + ffmpeg + PO-token provider.
+"""Air Download backend v5 — yt-dlp + ffmpeg + PO-token provider.
 
 YouTube fix (Dec 2026): Render-er datacenter IP theke YouTube
 "Sign in to confirm you're not a bot" dito. Ekhon container-er vitore
@@ -28,26 +28,52 @@ YT_CLIENT_CHAIN = [None, ["tv_downgraded"], ["web", "mweb"], ["android_vr"], ["i
 # datacenter IP YouTube bot-block kore; WARP egress diye try hobe fallback-e.
 WARP_PORTS = [1080, 1081, 1082]
 _warp_cache = {"t": 0, "ports": []}
+_warp_lock = threading.Lock()
 
-def warp_ports():
-    """Konta WARP socks proxy cholche (3ta alada identity/IP)."""
+def _probe_port(port):
+    try:
+        import socks  # PySocks
+        sk = socks.socksocket(); sk.set_proxy(socks.SOCKS5, "127.0.0.1", port)
+        sk.settimeout(3); sk.connect(("www.youtube.com", 443)); sk.close()
+        return port
+    except Exception:
+        return None
+
+def warp_ports(force=False):
+    """Konta WARP socks proxy cholche (3ta alada identity/IP).
+    v5: parallel probe (age sequential 4s x 3 = 12s lagto), negative
+    result matro 10s cache (lane restart hole taratari dhora porbe),
+    positive 30s cache."""
     now = time.time()
-    if now - _warp_cache["t"] < 60:
-        return _warp_cache["ports"]
-    ports = []
-    for port in WARP_PORTS:
-        try:
-            import socks  # PySocks
-            sk = socks.socksocket(); sk.set_proxy(socks.SOCKS5, "127.0.0.1", port)
-            sk.settimeout(4); sk.connect(("www.youtube.com", 443)); sk.close()
-            ports.append(port)
-        except Exception:
-            pass
-    _warp_cache.update(t=now, ports=ports)
-    return ports
+    ttl = 30 if _warp_cache["ports"] else 10
+    if not force and now - _warp_cache["t"] < ttl:
+        return list(_warp_cache["ports"])
+    with _warp_lock:
+        now = time.time()
+        ttl = 30 if _warp_cache["ports"] else 10
+        if not force and now - _warp_cache["t"] < ttl:
+            return list(_warp_cache["ports"])
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(WARP_PORTS)) as ex:
+            ports = [p for p in ex.map(_probe_port, WARP_PORTS) if p]
+        _warp_cache.update(t=time.time(), ports=ports)
+        return list(ports)
 
 def warp_ok():
     return bool(warp_ports())
+
+def warp_invalidate():
+    """Lane crash/block bujhlei cache fele dao, porer request-e re-probe."""
+    _warp_cache["t"] = 0
+
+def wait_for_warp(timeout=20):
+    """WARP restart-er majhe request ashle ektu wait kore lane uthte dao.
+    Direct IP diye YouTube emnitei block, tai wait korai labh."""
+    deadline = time.time() + timeout
+    ports = warp_ports()
+    while not ports and time.time() < deadline:
+        time.sleep(2)
+        ports = warp_ports(force=True)
+    return ports
 
 _cookiefile = None
 def cookiefile():
@@ -139,19 +165,25 @@ def extract(url):
         with _cache_lock:
             _info_cache[url] = (now, info, (None, None))
         return info
-    ports = warp_ports()
+    ports = wait_for_warp()
     proxies = [f"socks5://127.0.0.1:{p}" for p in ports]
     # Wave 1: alada WARP IP + alada client ekshathe; direct-o ekta lane.
+    # v5: direct lane bad (known bot-block, sudhu RAM khay). Max 3 lane
+    # parallel — 512MB RAM-e er beshi hole OOM crash -> container restart
+    # -> WARP account hariye abar register throttle. Shei loop-i v4-ke mereche.
     wave1 = []
     clients1 = [None, ["tv_downgraded"], ["android_vr"]]
     for i, proxy in enumerate(proxies[:3]):
         wave1.append((clients1[i % len(clients1)], proxy))
-    wave1.append((None, None))
-    # Wave 2: baki client gula onno proxy diye.
+    if not wave1:
+        wave1 = [(None, None)]
+    # Wave 2: baki client gula, 2ta kore parallel.
     wave2 = [([c], proxies[i % len(proxies)] if proxies else None)
-             for i, c in enumerate(["ios", "visionos", "mweb", "web"])]
+             for i, c in enumerate(["ios", "visionos"])]
+    wave3 = [([c], proxies[i % len(proxies)] if proxies else None)
+             for i, c in enumerate(["mweb", "web"])]
     last_err = None
-    for wave in (wave1, wave2):
+    for wave in (wave1, wave2, wave3):
         ex = concurrent.futures.ThreadPoolExecutor(max_workers=len(wave))
         futs = {ex.submit(_extract_one, url, c, p): (c, p) for c, p in wave}
         try:
@@ -170,6 +202,7 @@ def extract(url):
         ex.shutdown(wait=False, cancel_futures=True)
         if last_err is not None and not retryable(last_err):
             break
+    warp_invalidate()
     raise last_err or Exception("Video pawa gelo na")
 
 def qualities(info):
@@ -208,7 +241,7 @@ def download(url, q, td):
             hit = _info_cache.get(url)
         if hit:
             attempts.append(hit[2])
-        for p in warp_ports():
+        for p in wait_for_warp():
             attempts.append((None, f"socks5://127.0.0.1:{p}"))
         attempts += [(["tv_downgraded"], f"socks5://127.0.0.1:{warp_ports()[0]}")] if warp_ports() else []
         attempts.append((None, None))
@@ -229,7 +262,7 @@ def download(url, q, td):
                      "format": format_selector(q),
                      "outtmpl": os.path.join(sub, "%(title).80s.%(ext)s"),
                      "merge_output_format": "mp4",
-                     "concurrent_fragment_downloads": 4})
+                     "concurrent_fragment_downloads": 2})
         if q.startswith("audio"):
             opts["postprocessors"] = [{
                 "key": "FFmpegExtractAudio",
@@ -247,6 +280,7 @@ def download(url, q, td):
             last_err = e
             if not retryable(e):
                 break
+    warp_invalidate()
     raise last_err or Exception("Download holo na")
 
 
@@ -317,7 +351,7 @@ class H(BaseHTTPRequestHandler):
         url = (qs.get("url") or [""])[0]
         if p.path in ("/", "/api/health"):
             return self.send_json(200, {
-                "ok": True, "service": "Air Download", "warp": warp_ok(), "warp_count": len(warp_ports()), "cookies": bool(cookiefile()),
+                "ok": True, "service": "Air Download", "version": 5, "warp": warp_ok(), "warp_count": len(warp_ports()), "warp_ports": warp_ports(), "cookies": bool(cookiefile()),
                 "yt_dlp": yt_dlp.version.__version__, "pot_server": pot_ok()})
         if p.path not in ("/api/info", "/api/download"):
             return self.send_json(404, {"error": "Not found"})
@@ -371,5 +405,5 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"Air Download backend v4 on :{PORT} (yt-dlp {yt_dlp.version.__version__})")
+    print(f"Air Download backend v5 on :{PORT} (yt-dlp {yt_dlp.version.__version__})")
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
