@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Air Download backend v6 — yt-dlp + ffmpeg + PO-token provider.
+"""Air Download backend v7 — yt-dlp + ffmpeg + PO-token provider.
 
 YouTube fix (Dec 2026): Render-er datacenter IP theke YouTube
 "Sign in to confirm you're not a bot" dito. Ekhon container-er vitore
@@ -26,7 +26,9 @@ SLOTS = threading.BoundedSemaphore(2)
 YT_CLIENT_CHAIN = [None, ["tv_downgraded"], ["web", "mweb"], ["android_vr"], ["ios"], ["visionos"]]
 # Cloudflare WARP socks proxy (container-er vitore wireproxy). Render/Railway
 # datacenter IP YouTube bot-block kore; WARP egress diye try hobe fallback-e.
-WARP_PORTS = [1080, 1081, 1082, 1083, 1084]
+# v7: 5 lane-e register throttle + RAM chap-e matro 1ta lane uthto
+# (live warp_count:1). v5-er 3 lane-i stable chilo, tai abar 3.
+WARP_PORTS = [1080, 1081, 1082]
 _warp_cache = {"t": 0, "ports": []}
 _warp_lock = threading.Lock()
 
@@ -63,15 +65,12 @@ def warp_ok():
 
 _lane_cooldown = {}
 def lane_blocked(port):
-    """Bot-block hole lane quarantine + identity rotate signal.
-    start.sh file dekhlei wireproxy bondho kore account delete kore
-    notun identity register kore — notun egress IP pawar chance."""
-    _lane_cooldown[port] = time.time() + 600
-    try:
-        open(f"/tmp/warp{port}.rotate", "w").write(str(time.time()))
-    except Exception:
-        pass
-    warp_invalidate()
+    """v7: bot-block hole sudhu 3 minute cooldown, identity DELETE na.
+    v6-te prottek block-e account delete + re-register hoto; register
+    throttle-e lane ar uthto na (live test-e ek attempt porei
+    warp_count 1 theke 0). WARP egress shared pool, notun identity-teo
+    pray eki IP range ase — delete kore labh nai, khoti beshi."""
+    _lane_cooldown[port] = time.time() + 180
 
 def lane_ready(port):
     return _lane_cooldown.get(port, 0) < time.time()
@@ -97,7 +96,9 @@ def cookiefile():
     global _cookiefile
     if _cookiefile is not None:
         return _cookiefile or None
-    raw = os.environ.get("YT_COOKIES_B64", "")
+    raw = (os.environ.get("YT_COOKIES_B64", "")
+           or os.environ.get("FB_COOKIES_B64", "")
+           or os.environ.get("COOKIES_B64", ""))
     if not raw:
         _cookiefile = ""; return None
     try:
@@ -159,39 +160,62 @@ def has_video_formats(info):
                for f in info.get("formats") or [])
 
 
+def _fb_candidate(cand):
+    """FB URL theke numeric video/post id ber kore watch URL banao."""
+    cand = cand.replace("\\/", "/").replace("&amp;", "&")
+    for pat in (r"/reel/(\d{8,})", r"[?&]v=(\d{8,})", r"/videos/(\d{8,})",
+                r"/posts/[^/?#]+/(\d{8,})/?", r"/posts/(\d{8,})/?",
+                r"story_fbid=(\d{8,})", r"/story\.php\?[^#]*fbid=(\d{8,})"):
+        m = re.search(pat, cand)
+        if m:
+            return f"https://www.facebook.com/watch/?v={m.group(1)}"
+    return None
+
+
 def normalize_url(url):
     """Facebook share link (/share/v|/share/r|/share/p/CODE, fb.watch)
-    yt-dlp Unsupported URL dey. Redirect follow kore asol reel/watch
-    URL ber kore dao. TikTok/Instagram short link-o resolve hoy."""
+    ar posts/pfbid link yt-dlp-te 404 dey (live proof Dec 26:
+    share/p/1Acw4KEkKM -> pfbid post URL -> HTTP 404).
+    v7: facebookexternalhit/googlebot UA diye og:url poro (mobile UA
+    400 dey), og:url-er sesher numeric id diye watch/?v=ID banao.
+    Og:type video holeo kichu post login chara video dey na — tokhon
+    friendly error asbe, raw ERROR dump na."""
     host = (urlparse(url).hostname or "").lower()
     path = urlparse(url).path or ""
-    need = (host.endswith("facebook.com") and "/share/" in path) or host in ("fb.watch", "fb.com") or host.endswith("vm.tiktok.com") or host.endswith("vt.tiktok.com")
+    need = ((host.endswith("facebook.com") and ("/share/" in path or "pfbid" in path))
+            or host in ("fb.watch", "fb.com")
+            or host.endswith("vm.tiktok.com") or host.endswith("vt.tiktok.com"))
     if not need:
         return url
-    try:
-        req = urllib.request.Request(url, headers={
-            "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36",
-            "Accept-Language": "en-US,en;q=0.9"})
-        with urllib.request.urlopen(req, timeout=20) as r:
-            final = r.geturl()
-            html = r.read(600000).decode("utf-8", "ignore")
-        for cand in [final] + re.findall(r'property="og:url" content="([^"]+)"', html) + re.findall(r'rel="canonical" href="([^"]+)"', html):
-            cand = cand.replace("\\/", "/").replace("&amp;", "&")
-            m = re.search(r"/reel/(\d+)", cand)
-            if m: return f"https://www.facebook.com/reel/{m.group(1)}/"
-            m = re.search(r"[?&]v=(\d+)", cand)
-            if m: return f"https://www.facebook.com/watch/?v={m.group(1)}"
-            m = re.search(r"/videos/(\d+)", cand)
-            if m: return f"https://www.facebook.com/watch/?v={m.group(1)}"
-        for pat in (r'"video_id"\s*:\s*"?(\d{8,})', r'/reel/(\d{8,})', r'watch/\?v=(\d{8,})'):
-            m = re.search(pat, html.replace("\\/", "/"))
-            if m: return f"https://www.facebook.com/reel/{m.group(1)}/"
+    uas = ["facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+           "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+           "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36"]
+    for ua in uas:
+        try:
+            req = urllib.request.Request(url, headers={
+                "User-Agent": ua, "Accept-Language": "en-US,en;q=0.9"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                final = r.geturl()
+                html = r.read(900000).decode("utf-8", "ignore")
+        except Exception:
+            continue
+        cands = (re.findall(r'property="og:url" content="([^"]+)"', html)
+                 + re.findall(r'rel="canonical" href="([^"]+)"', html)
+                 + [final])
+        for cand in cands:
+            got = _fb_candidate(cand)
+            if got:
+                return got
+        h = html.replace("\\/", "/")
+        for pat in (r'"video_id"\s*:\s*"?(\d{8,})', r'/reel/(\d{8,})',
+                    r'watch/\?v=(\d{8,})', r'/videos/(\d{8,})'):
+            m = re.search(pat, h)
+            if m:
+                return f"https://www.facebook.com/watch/?v={m.group(1)}"
         if "facebook" not in (urlparse(final).hostname or ""):
             return final
-        if "/share/" not in (urlparse(final).path or ""):
+        if "/share/" not in (urlparse(final).path or "") and "pfbid" not in final:
             return final
-    except Exception:
-        pass
     return url
 
 _info_cache = {}
@@ -217,20 +241,41 @@ def extract(url):
         if hit and now - hit[0] < 900:
             return hit[1]
     if not is_youtube(url):
-        info = _extract_one(url, None, None)
+        # Facebook: watch form fail hole reel/videos form-o try koro.
+        cands = [url]
+        m = re.search(r"facebook\.com/watch/\?v=(\d{8,})", url)
+        if m:
+            cands += [f"https://www.facebook.com/reel/{m.group(1)}/",
+                      f"https://www.facebook.com/video.php?v={m.group(1)}"]
+        last = None
+        for cand in cands:
+            try:
+                info = _extract_one(cand, None, None)
+                break
+            except Exception as e:
+                last = e
+                if not any(x in str(e).lower() for x in
+                           ("no video found", "404", "registered users",
+                            "unable to download webpage")):
+                    raise
+        else:
+            raise last
         with _cache_lock:
             _info_cache[url] = (now, info, (None, None))
         return info
-    ports = [p for p in wait_for_warp() if lane_ready(p)]
-    clients = [["visionos"], ["mweb"], ["web_safari"], ["android_vr"], ["tv_downgraded"]]
-    attempts = [(clients[i % len(clients)], f"socks5://127.0.0.1:{p}", p)
-                for i, p in enumerate(ports)]
-    attempts += [(["visionos"], None, None), (["mweb"], None, None),
-                 (["android_vr"], None, None)]  # direct + POT sesh chesta
+    ports = [p for p in wait_for_warp() if lane_ready(p)] or wait_for_warp(timeout=5)
+    # v7 client order: mweb/web_safari PO-token support kore, age era.
+    # visionos POT chara age giye lane burn korto, tai sesh-e.
+    attempts = [(["mweb"], f"socks5://127.0.0.1:{p}", p) for p in ports]
+    if ports:
+        attempts += [(["web_safari"], f"socks5://127.0.0.1:{ports[0]}", ports[0]),
+                     (["android_vr"], f"socks5://127.0.0.1:{ports[0]}", ports[0])]
+    attempts += [(["mweb"], None, None), (["android_vr"], None, None),
+                 (["visionos"], None, None)]  # direct + POT sesh chesta
     last_err = None
     for i, (cl, proxy, port) in enumerate(attempts):
         if i:
-            time.sleep(2)
+            time.sleep(1.5)
         try:
             info = _extract_one(url, cl, proxy)
         except Exception as e:
@@ -288,9 +333,9 @@ def download(url, q, td):
         if hit:
             attempts.append(hit[2])
         for p in [x for x in wait_for_warp() if lane_ready(x)]:
-            attempts.append((None, f"socks5://127.0.0.1:{p}"))
-        attempts += [(["mweb"], None)]
-        attempts.append((None, None))
+            attempts.append((["mweb"], f"socks5://127.0.0.1:{p}"))
+        attempts += [(["web_safari"], None), (["mweb"], None),
+                     (["android_vr"], None)]
         seen, uniq = set(), []
         for a in attempts:
             key = (tuple(a[0]) if a[0] else None, a[1])
@@ -362,7 +407,14 @@ def friendly_error(e):
         return "Ei link type support kore na — video khule Share > Copy link diye abar dao."
     if "copyright" in low:
         return "Copyright-er jonno ei video download block kora."
-    return msg.split("\n")[0][:220] or "Download holo na"
+    if "facebook" in low or "no video found" in low or "registered users" in low:
+        return ("Facebook ei video login chara server-ke dicche na. "
+                "Public page-er video hole onno link diye try koro; "
+                "ei post-ta login chara download hobe na.")
+    if "404" in low or "not found" in low:
+        return "Link-er video pawa gelo na — link thik ache kina dekho, abar try koro."
+    print("extract error:", msg.split("\n")[0][:300], flush=True)
+    return "Download holo na — link ta public video kina dekho, abar try koro."
 
 
 def pot_ok():
@@ -404,7 +456,7 @@ class H(BaseHTTPRequestHandler):
         url = (qs.get("url") or [""])[0]
         if p.path in ("/", "/api/health"):
             return self.send_json(200, {
-                "ok": True, "service": "Air Download", "version": 6, "warp": warp_ok(), "warp_count": len(warp_ports()), "warp_ports": warp_ports(), "cookies": bool(cookiefile()),
+                "ok": True, "service": "Air Download", "version": 7, "warp": warp_ok(), "warp_count": len(warp_ports()), "warp_ports": warp_ports(), "cookies": bool(cookiefile()),
                 "yt_dlp": yt_dlp.version.__version__, "pot_server": pot_ok()})
         if p.path not in ("/api/info", "/api/download"):
             return self.send_json(404, {"error": "Not found"})
@@ -458,5 +510,5 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print(f"Air Download backend v6 on :{PORT} (yt-dlp {yt_dlp.version.__version__})")
+    print(f"Air Download backend v7 on :{PORT} (yt-dlp {yt_dlp.version.__version__})")
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()

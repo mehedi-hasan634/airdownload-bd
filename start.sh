@@ -1,5 +1,5 @@
 #!/bin/sh
-# Air Download v6 — supervisor shoho start.
+# Air Download v7 — supervisor shoho start.
 #
 # v4 problem: WARP lane ekbar fail/crash korle ar restart hoto na.
 # 3ta wgcf register ekshathe cholay Cloudflare throttle korte pare,
@@ -18,8 +18,9 @@
 # Env knobs (test-er jonno, production-e default-i thakbe):
 #  WARP_PORTS_LIST, WARP_STAGGER, WARP_PROBE_INTERVAL, WARP_BASE
 
-WARP_PORTS_LIST=${WARP_PORTS_LIST:-"1080 1081 1082 1083 1084"}
-WARP_STAGGER=${WARP_STAGGER:-8}
+# v7: 3 lane (5 lane-e register throttle-e matro 1ta uthto live-e)
+WARP_PORTS_LIST=${WARP_PORTS_LIST:-"1080 1081 1082"}
+WARP_STAGGER=${WARP_STAGGER:-20}
 WARP_PROBE_INTERVAL=${WARP_PROBE_INTERVAL:-30}
 probe_count=0
 WARP_BASE=${WARP_BASE:-/tmp}
@@ -58,7 +59,7 @@ warp_lane() {
       if ! wgcf register --accept-tos >/dev/null 2>&1; then
         log "[warp$port] wgcf register fail (attempt $attempt), ${backoff}s pore abar"
         sleep "$backoff"
-        backoff=$((backoff * 2)); [ "$backoff" -gt 60 ] && backoff=60
+        backoff=$((backoff * 2)); [ "$backoff" -gt 120 ] && backoff=120
         continue
       fi
       log "[warp$port] wgcf account toiri"
@@ -69,7 +70,7 @@ warp_lane() {
     if ! wgcf generate >/dev/null 2>&1 || [ ! -f wgcf-profile.conf ]; then
       log "[warp$port] wgcf generate fail (attempt $attempt), ${backoff}s pore abar"
       sleep "$backoff"
-      backoff=$((backoff * 2)); [ "$backoff" -gt 60 ] && backoff=60
+      backoff=$((backoff * 2)); [ "$backoff" -gt 120 ] && backoff=120
       continue
     fi
     if [ -n "$endpoint" ]; then
@@ -85,18 +86,11 @@ warp_lane() {
     # Watchdog: process beche ache kina + tunnel diye ashole jay kina.
     fails=0
     while kill -0 "$wp_pid" 2>/dev/null; do
-      # v6: server bot-block pele rotate file banay — identity bodle dao
-      if [ -f "/tmp/warp$port.rotate" ]; then
-        rm -f "/tmp/warp$port.rotate"
-        log "[warp$port] bot-block, identity rotate korchi"
-        kill "$wp_pid" 2>/dev/null
-        rm -f wgcf-account.toml wgcf-profile.conf
-        break
-      fi
+      # v7: bot-block-e identity delete na (re-register throttle-e lane morto)
       sleep 5
       kill -0 "$wp_pid" 2>/dev/null || break
       probe_count=$((probe_count + 1))
-      [ $((probe_count % 6)) -ne 0 ] && continue
+      [ $((probe_count % 12)) -ne 0 ] && continue
       if curl -s -o /dev/null -m 8 --socks5-hostname "127.0.0.1:$port" \
            https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null; then
         fails=0
@@ -117,7 +111,7 @@ warp_lane() {
     # Onek khon bhalo cholle backoff reset; taratari crash hole backoff barbe.
     if [ "$ran" -ge 120 ]; then backoff=$BACKOFF_START; fi
     sleep "$backoff"
-    backoff=$((backoff * 2)); [ "$backoff" -gt 60 ] && backoff=60
+    backoff=$((backoff * 2)); [ "$backoff" -gt 120 ] && backoff=120
   done
 }
 
@@ -128,5 +122,5 @@ for port in $WARP_PORTS_LIST; do
   delay=$((delay + WARP_STAGGER))
 done
 
-log "[main] Air Download v6 server start"
+log "[main] Air Download v7 server start"
 exec python3 server.py
