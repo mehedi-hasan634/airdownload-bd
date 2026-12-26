@@ -172,7 +172,7 @@ def friendly_error(e):
 
 def pot_ok():
     try:
-        with urllib.request.urlopen(POT_BASE_URL + "/", timeout=2) as r:
+        with urllib.request.urlopen(POT_BASE_URL + "/ping", timeout=2) as r:
             return r.status == 200
     except Exception:
         return False
