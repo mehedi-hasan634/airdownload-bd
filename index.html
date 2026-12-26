@@ -80,7 +80,9 @@ button{cursor:pointer;border:0;border-radius:14px;font-size:16px;font-weight:700
 </div>
 <script>
 const $=id=>document.getElementById(id);
-let backend=(localStorage.getItem('airdl_backend')||'').replace(/\/$/,'');
+const DEFAULT_BACKEND='https://airdownload-bd.onrender.com';
+let backend=(localStorage.getItem('airdl_backend')||'').trim().replace(/\/$/,'');
+if(!/^https?:\/\/[^\s{}"']+$/.test(backend)){backend=DEFAULT_BACKEND;localStorage.setItem('airdl_backend',backend);}
 const PLATFORMS=[[/tiktok\.com/,'🎵 TikTok'],[/youtube\.com|youtu\.be/,'▶ YouTube'],[/facebook\.com|fb\.watch/,'f Facebook'],[/instagram\.com/,'◎ Instagram'],[/twitter\.com|x\.com/,'𝕏 X / Twitter'],[/vimeo\.com/,'Vimeo'],[/dailymotion\.com/,'Dailymotion']];
 $('url').addEventListener('input',()=>{const v=$('url').value;const p=PLATFORMS.find(([r])=>r.test(v));$('platform').textContent=p?p[1]+' link bujhchi ✓':'';});
 $('paste').onclick=async()=>{try{$('url').value=await navigator.clipboard.readText();$('url').dispatchEvent(new Event('input'));}catch(e){$('url').focus();show('Paste holo na — box-e chap diye dhore Paste koro.','err');}};
@@ -92,11 +94,19 @@ const QLABEL={2160:'4K Ultra HD',1440:'2K QHD',1080:'1080p Full HD',720:'720p HD
 $('go').onclick=async()=>{
   const url=$('url').value.trim();
   if(!/^https?:\/\//.test(url)){show('Age ekta thik video link paste koro.','err');return;}
-  if(!backend){show('Download server ekhono connect kora nai. Uporer ⚙ Server button-e server address bosate hobe — server chalu holei download kaj korbe.','info');return;}
   $('msg').className='msg';$('result').style.display='none';$('spin').style.display='block';$('go').disabled=true;
   try{
-    const r=await fetch(backend+'/api/info?url='+encodeURIComponent(url));
-    const d=await r.json();
+    const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),180000);
+    let r;
+    try{r=await fetch(backend+'/api/info?url='+encodeURIComponent(url),{signal:ctl.signal});}
+    catch(e){ // free server ghum theke jagte somoy lage — ekbar abar try
+      show('Server jagche… ektu wait koro, abar try kori.','info');
+      await new Promise(res=>setTimeout(res,8000));
+      r=await fetch(backend+'/api/info?url='+encodeURIComponent(url),{signal:ctl.signal});
+    }
+    clearTimeout(timer);
+    const text=await r.text();let d;
+    try{d=JSON.parse(text);}catch(e){throw new Error('Server thik answer dey nai — ektu pore abar try koro.');}
     if(!r.ok||d.error)throw new Error(d.error||'Video pawa gelo na');
     $('thumb').src=d.thumbnail||'';$('thumb').style.display=d.thumbnail?'block':'none';
     $('vtitle').textContent=d.title||'Video';
