@@ -99,6 +99,11 @@ $('go').onclick=async()=>{
       await new Promise(res=>setTimeout(res,8000));
       r=await fetch(backend+'/api/info?url='+encodeURIComponent(url),{signal:ctl.signal});
     }
+    if(!r.ok){ // YouTube majhe majhe block kore — server notun lane diye abar try korbe
+      show('YouTube block koreche, onno upaye abar try kori…','info');
+      await new Promise(res=>setTimeout(res,3000));
+      r=await fetch(backend+'/api/info?url='+encodeURIComponent(url),{signal:ctl.signal});
+    }
     clearTimeout(timer);
     const text=await r.text();let d;
     try{d=JSON.parse(text);}catch(e){throw new Error('Server thik answer dey nai — ektu pore abar try koro.');}
